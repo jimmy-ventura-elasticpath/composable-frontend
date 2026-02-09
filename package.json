@@ -23,7 +23,8 @@
     "ci:version": "changeset version && pnpm install --no-frozen-lockfile",
     "ci:publish": "pnpm publish -r && changeset tag",
     "examples": "turbo run build --filter=composable-cli... && pnpm run scaffold:local",
-    "scaffold:local": "pnpm ts-node ./scripts/generate-examples.ts"
+    "scaffold:local": "pnpm ts-node ./scripts/generate-examples.ts",
+    "scaffold:shipping-groups-agent": "pnpm ts-node ./scripts/create-shipping-groups-example-agent.ts"
   },
   "devDependencies": {
     "@angular-devkit/core": "^16.2.7",

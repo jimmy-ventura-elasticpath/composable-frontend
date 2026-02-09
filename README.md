@@ -57,6 +57,16 @@ Generate the types for schematic schemas during development
 pnpm generate
 ```
 
+## Generate a shipping-groups checkout example
+
+To scaffold a new example from `examples/core` with a shipping-groups checkout flow:
+
+```bash
+pnpm scaffold:shipping-groups-agent
+```
+
+This interactive generator asks shipping-calculation questions (rates, thresholds, tax behavior) and then creates a new project under `examples/` with checkout code that uses cart shipping groups.
+
 ## What's inside?
 
 This turborepo uses [PNPM](https://pnpm.io/) as a package manager.
