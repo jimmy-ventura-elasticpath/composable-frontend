@@ -20,6 +20,169 @@ type ShippingAgentAnswers = {
   applyFreeShippingToExpress: boolean;
 };
 
+type CliOptions = {
+  nonInteractive: boolean;
+  overrides: Partial<ShippingAgentAnswers>;
+};
+
+const DEFAULT_ANSWERS: Omit<ShippingAgentAnswers, "packageName"> = {
+  projectDirectory: "shipping-groups",
+  currencyCode: "USD",
+  standardLabel: "Standard",
+  expressLabel: "Express",
+  standardShippingType: "standard",
+  expressShippingType: "express",
+  standardAmount: 500,
+  expressAmount: 2200,
+  freeShippingThreshold: 2000,
+  includeTaxInShippingPrice: true,
+  applyFreeShippingToExpress: false,
+};
+
+function toSafePackageName(rawValue: string): string {
+  return rawValue.replace(/[\\/]/g, "-").replace(/[^a-zA-Z0-9_-]/g, "-");
+}
+
+function derivePackageName(projectDirectory: string): string {
+  const candidate = toSafePackageName(projectDirectory);
+  return candidate || "shipping-groups";
+}
+
+function parseNumberFlag(flagName: string, rawValue: string): number {
+  const value = Number(rawValue);
+  if (!Number.isFinite(value) || Number.isNaN(value)) {
+    throw new Error(`Expected a number for --${flagName}`);
+  }
+  return Math.round(value);
+}
+
+function parseBooleanFlag(flagName: string, rawValue: string): boolean {
+  const normalized = normalizeYesNo(rawValue);
+  if (normalized === undefined) {
+    throw new Error(`Expected true/false for --${flagName}`);
+  }
+  return normalized;
+}
+
+function parseCliOptions(argv: string[]): CliOptions {
+  const options: CliOptions = {
+    nonInteractive: false,
+    overrides: {},
+  };
+
+  for (const arg of argv) {
+    if (arg === "--non-interactive") {
+      options.nonInteractive = true;
+      continue;
+    }
+
+    if (!arg.startsWith("--")) {
+      continue;
+    }
+
+    const equalsIndex = arg.indexOf("=");
+    if (equalsIndex < 0) {
+      throw new Error(
+        `Invalid flag format "${arg}". Use --flag=value or --non-interactive.`,
+      );
+    }
+
+    const key = arg.slice(2, equalsIndex);
+    const value = arg.slice(equalsIndex + 1);
+
+    switch (key) {
+      case "project-directory":
+        options.overrides.projectDirectory = value;
+        break;
+      case "package-name":
+        options.overrides.packageName = value;
+        break;
+      case "currency-code":
+        options.overrides.currencyCode = value.toUpperCase();
+        break;
+      case "standard-label":
+        options.overrides.standardLabel = value;
+        break;
+      case "express-label":
+        options.overrides.expressLabel = value;
+        break;
+      case "standard-shipping-type":
+        options.overrides.standardShippingType = value;
+        break;
+      case "express-shipping-type":
+        options.overrides.expressShippingType = value;
+        break;
+      case "standard-amount":
+        options.overrides.standardAmount = parseNumberFlag(key, value);
+        break;
+      case "express-amount":
+        options.overrides.expressAmount = parseNumberFlag(key, value);
+        break;
+      case "free-shipping-threshold":
+        options.overrides.freeShippingThreshold = parseNumberFlag(key, value);
+        break;
+      case "include-tax-in-shipping-price":
+        options.overrides.includeTaxInShippingPrice = parseBooleanFlag(key, value);
+        break;
+      case "apply-free-shipping-to-express":
+        options.overrides.applyFreeShippingToExpress = parseBooleanFlag(key, value);
+        break;
+      default:
+        throw new Error(`Unknown flag: --${key}`);
+    }
+  }
+
+  return options;
+}
+
+function resolveAnswersFromOverrides(
+  overrides: Partial<ShippingAgentAnswers>,
+): ShippingAgentAnswers {
+  const projectDirectory = overrides.projectDirectory ?? DEFAULT_ANSWERS.projectDirectory;
+  ensureSafeExampleDirectory(projectDirectory);
+
+  const packageName =
+    overrides.packageName && overrides.packageName.trim().length > 0
+      ? overrides.packageName
+      : derivePackageName(projectDirectory);
+
+  const resolved: ShippingAgentAnswers = {
+    projectDirectory,
+    packageName,
+    currencyCode: (overrides.currencyCode ?? DEFAULT_ANSWERS.currencyCode).toUpperCase(),
+    standardLabel: overrides.standardLabel ?? DEFAULT_ANSWERS.standardLabel,
+    expressLabel: overrides.expressLabel ?? DEFAULT_ANSWERS.expressLabel,
+    standardShippingType:
+      overrides.standardShippingType ?? DEFAULT_ANSWERS.standardShippingType,
+    expressShippingType:
+      overrides.expressShippingType ?? DEFAULT_ANSWERS.expressShippingType,
+    standardAmount: overrides.standardAmount ?? DEFAULT_ANSWERS.standardAmount,
+    expressAmount: overrides.expressAmount ?? DEFAULT_ANSWERS.expressAmount,
+    freeShippingThreshold:
+      overrides.freeShippingThreshold ?? DEFAULT_ANSWERS.freeShippingThreshold,
+    includeTaxInShippingPrice:
+      overrides.includeTaxInShippingPrice ??
+      DEFAULT_ANSWERS.includeTaxInShippingPrice,
+    applyFreeShippingToExpress:
+      overrides.applyFreeShippingToExpress ??
+      DEFAULT_ANSWERS.applyFreeShippingToExpress,
+  };
+
+  if (!/^[A-Za-z]{3}$/.test(resolved.currencyCode)) {
+    throw new Error("Currency code must be a 3-letter ISO code.");
+  }
+
+  if (resolved.standardAmount < 0 || resolved.expressAmount < 0) {
+    throw new Error("Shipping amounts cannot be negative.");
+  }
+
+  if (resolved.freeShippingThreshold < 0) {
+    throw new Error("Free shipping threshold cannot be negative.");
+  }
+
+  return resolved;
+}
+
 function normalizeYesNo(rawInput: string): boolean | undefined {
   const normalized = rawInput.trim().toLowerCase();
   if (["y", "yes", "true"].includes(normalized)) {
@@ -651,11 +814,14 @@ async function scaffoldShippingExample(
 
 async function collectAnswers(
   rl: ReturnType<typeof createInterface>,
+  overrides: Partial<ShippingAgentAnswers>,
 ): Promise<ShippingAgentAnswers> {
+  const defaults = resolveAnswersFromOverrides(overrides);
+
   const projectDirectory = await promptText({
     rl,
     question: "New example directory under examples/",
-    defaultValue: "shipping-groups",
+    defaultValue: defaults.projectDirectory,
     validate: (value) => {
       try {
         ensureSafeExampleDirectory(value);
@@ -666,20 +832,16 @@ async function collectAnswers(
     },
   });
 
-  const packageNameDefault = projectDirectory
-    .replace(/[\\/]/g, "-")
-    .replace(/[^a-zA-Z0-9_-]/g, "-");
-
   const packageName = await promptText({
     rl,
     question: "Package name for the generated project",
-    defaultValue: packageNameDefault || "shipping-groups",
+    defaultValue: defaults.packageName,
   });
 
   const currencyCode = await promptText({
     rl,
     question: "Currency code for shipping display values",
-    defaultValue: "USD",
+    defaultValue: defaults.currencyCode,
     validate: (value) => {
       if (!/^[A-Za-z]{3}$/.test(value)) {
         return "Currency code must be a 3-letter ISO code.";
@@ -691,55 +853,55 @@ async function collectAnswers(
   const standardLabel = await promptText({
     rl,
     question: "Standard shipping label",
-    defaultValue: "Standard",
+    defaultValue: defaults.standardLabel,
   });
   const expressLabel = await promptText({
     rl,
     question: "Express shipping label",
-    defaultValue: "Express",
+    defaultValue: defaults.expressLabel,
   });
   const standardShippingType = await promptText({
     rl,
     question: "Shipping group type for standard method",
-    defaultValue: "standard",
+    defaultValue: defaults.standardShippingType,
   });
   const expressShippingType = await promptText({
     rl,
     question: "Shipping group type for express method",
-    defaultValue: "express",
+    defaultValue: defaults.expressShippingType,
   });
 
   const standardAmount = await promptNumber({
     rl,
     question: "Standard amount in minor units (e.g. 500 = $5.00)",
-    defaultValue: 500,
+    defaultValue: defaults.standardAmount,
   });
   const expressAmount = await promptNumber({
     rl,
     question: "Express amount in minor units",
-    defaultValue: 2200,
+    defaultValue: defaults.expressAmount,
   });
   const freeShippingThreshold = await promptNumber({
     rl,
     question: "Free-shipping threshold in minor units",
-    defaultValue: 2000,
+    defaultValue: defaults.freeShippingThreshold,
   });
 
   const includeTaxInShippingPrice = await promptBoolean({
     rl,
     question: "Should shipping prices be marked as tax-inclusive?",
-    defaultValue: true,
+    defaultValue: defaults.includeTaxInShippingPrice,
   });
   const applyFreeShippingToExpress = await promptBoolean({
     rl,
     question: "Should free shipping threshold also apply to express shipping?",
-    defaultValue: false,
+    defaultValue: defaults.applyFreeShippingToExpress,
   });
 
-  return {
+  return resolveAnswersFromOverrides({
     projectDirectory,
     packageName,
-    currencyCode: currencyCode.toUpperCase(),
+    currencyCode,
     standardLabel,
     expressLabel,
     standardShippingType,
@@ -749,18 +911,22 @@ async function collectAnswers(
     freeShippingThreshold,
     includeTaxInShippingPrice,
     applyFreeShippingToExpress,
-  };
+  });
 }
 
 async function main() {
   const rl = createInterface({ input, output });
 
   try {
+    const cliOptions = parseCliOptions(process.argv.slice(2));
+
     console.log(
       "Shipping Groups Example Agent\nThis wizard scaffolds a new example from examples/core and wires shipping groups into checkout.\n",
     );
 
-    const answers = await collectAnswers(rl);
+    const answers = cliOptions.nonInteractive
+      ? resolveAnswersFromOverrides(cliOptions.overrides)
+      : await collectAnswers(rl, cliOptions.overrides);
     const workspaceRoot = path.resolve(__dirname, "..");
 
     await scaffoldShippingExample(workspaceRoot, answers, rl);

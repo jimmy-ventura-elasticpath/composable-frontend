@@ -21,6 +21,12 @@ The script prompts for:
 - tax-inclusive shipping flag
 - whether free shipping applies to express
 
+For CI/testing automation you can also run non-interactively:
+
+```bash
+pnpm scaffold:shipping-groups-agent --non-interactive --project-directory=shipping-groups
+```
+
 ## What it generates
 
 The generated example includes:
